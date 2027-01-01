@@ -15,6 +15,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Extract project ZIP if needed
+        run: |
+          if [ ! -f echoes/project.godot ]; then
+            ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -print -quit)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "Project ZIP not found"
+              exit 1
+            fi
+            unzip -o "$ZIP_FILE" -d .
+          fi
+          test -f echoes/project.godot
+          test -f echoes/export_presets.cfg
+
       - name: Setup Godot
         uses: chickensoft-games/setup-godot@v2
         with:
@@ -36,7 +49,27 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Download export templates
+      - name: Configure Godot Android paths
+        run: |
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+      - name: Create debug keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/debug.keystore" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+
+      - name: Download Godot export templates
         run: |
           mkdir -p ~/.local/share/godot/export_templates/4.4.1.stable
           wget -O /tmp/templates.tpz \
@@ -46,16 +79,28 @@ jobs:
             ~/.local/share/godot/export_templates/4.4.1.stable/
 
       - name: Import project
-        run: godot --headless --editor --path . --quit
+        run: |
+          godot --headless --editor --path echoes --import
+
+      - name: Check project
+        run: |
+          godot --headless --path echoes --editor --quit
 
       - name: Export Android APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
-          mkdir -p build
-          godot --headless --path . \
-            --export-debug "Android" build/EchoesOfTheForce.apk
+          mkdir -p echoes/build
+          godot --headless --path echoes \
+            --export-debug "Android" \
+            build/EchoesOfTheForce.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: EchoesOfTheForce-Android
-          path: build/EchoesOfTheForce.apk
+          name: EchoesOfTheForce-Android-APK
+          path: echoes/build/EchoesOfTheForce.apk
+          if-no-files-found: error
+          retention-days: 14
